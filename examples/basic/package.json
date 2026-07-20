@@ -1,0 +1,17 @@
+{
+  "name": "@stepwise/example-basic",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker": "bun run src/worker.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@stepwise/sdk": "workspace:*",
+    "@stepwise/worker": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
