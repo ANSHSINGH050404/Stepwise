@@ -1,0 +1,224 @@
+// Stepwise control-plane schema (Postgres + Prisma)
+// Tenancy → execution: User → Project → Environment → Task/Run/Step/…
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Tenancy ────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  name      String?
+  githubId  String?  @unique @map("github_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  sessions Session[]
+  projects Project[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Project {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  slug      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  environments Environment[]
+
+  @@unique([userId, slug])
+  @@index([userId])
+  @@map("projects")
+}
+
+/// Always `dev` and `prod` per project. Credentials live here (hashed).
+model Environment {
+  id     String @id @default(cuid())
+  projectId String @map("project_id")
+  /// `dev` | `prod`
+  name   String
+
+  secretKeyHash   String @map("secret_key_hash")
+  secretKeyPrefix String @map("secret_key_prefix")
+  secretKeyLast4  String @map("secret_key_last4")
+
+  workerTokenHash   String @map("worker_token_hash")
+  workerTokenPrefix String @map("worker_token_prefix")
+  workerTokenLast4  String @map("worker_token_last4")
+
+  /// Concurrent running runs cap (default 10, platform max 50).
+  maxConcurrency Int @default(10) @map("max_concurrency")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks           Task[]
+  runs            Run[]
+  workerSessions  WorkerSession[]
+
+  @@unique([projectId, name])
+  @@index([secretKeyHash])
+  @@index([workerTokenHash])
+  @@map("environments")
+}
+
+// ─── Execution ──────────────────────────────────────────────────────
+
+/// Named workflow registered when a worker connects (manifest + version).
+model Task {
+  id               String   @id @default(cuid())
+  environmentId    String   @map("environment_id")
+  /// Stable task name, e.g. `hello-world`
+  taskId           String   @map("task_id")
+  version          String   @default("0.0.0")
+  /// JSON RetryConfig
+  retryConfig      Json     @default("{}") @map("retry_config")
+  concurrencyLimit Int?     @map("concurrency_limit")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  environment Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  runs        Run[]
+
+  @@unique([environmentId, taskId])
+  @@index([environmentId])
+  @@map("tasks")
+}
+
+model Run {
+  id             String  @id @default(cuid())
+  environmentId  String  @map("environment_id")
+  taskRecordId   String? @map("task_record_id")
+  /// Denormalized task name for listing without join
+  taskId         String  @map("task_id")
+
+  /// queued | running | completed | failed | waiting
+  status  String
+  payload Json     @default("{}")
+  output  Json?
+  /// JSON RunError
+  error   Json?
+
+  attempt Int @default(0)
+
+  lockedByWorkerId String?   @map("locked_by_worker_id")
+  lockedUntil      DateTime? @map("locked_until")
+
+  wakeAt      DateTime? @map("wake_at")
+  nextRetryAt DateTime? @map("next_retry_at")
+
+  idempotencyKey String? @map("idempotency_key")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
+  environment Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+  taskRecord  Task?       @relation(fields: [taskRecordId], references: [id], onDelete: SetNull)
+  steps       Step[]
+  waitTokens  WaitToken[]
+
+  @@unique([environmentId, idempotencyKey])
+  @@index([environmentId, status])
+  @@index([status, lockedUntil])
+  @@index([status, wakeAt])
+  @@index([status, nextRetryAt])
+  @@index([environmentId, taskId, status])
+  @@map("runs")
+}
+
+model Step {
+  id     String @id @default(cuid())
+  runId  String @map("run_id")
+  /// Stable step id within the run, e.g. `load-user`
+  stepId String @map("step_id")
+
+  /// pending | running | completed | failed
+  status  String
+  attempt Int    @default(1)
+  output  Json?
+  /// JSON RunError
+  error   Json?
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  completedAt DateTime? @map("completed_at")
+
+  run Run @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, stepId])
+  @@index([runId, status])
+  @@map("steps")
+}
+
+model WaitToken {
+  id     String @id @default(cuid())
+  /// Public token string presented to complete/fail APIs
+  token  String @unique
+  runId  String @map("run_id")
+  stepId String @map("step_id")
+
+  /// pending | completed | failed | expired
+  status    String
+  output    Json?
+  error     Json?
+  expiresAt DateTime @map("expires_at")
+
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  completedAt DateTime? @map("completed_at")
+
+  run Run @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([status, expiresAt])
+  @@map("wait_tokens")
+}
+
+model WorkerSession {
+  id            String   @id @default(cuid())
+  /// Client-generated worker id
+  workerId      String   @map("worker_id")
+  environmentId String   @map("environment_id")
+  version       String   @default("0.0.0")
+  /// JSON array of announced TaskManifestEntry
+  tasks         Json     @default("[]")
+  active        Boolean  @default(true)
+  lastHeartbeatAt DateTime @default(now()) @map("last_heartbeat_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  environment Environment @relation(fields: [environmentId], references: [id], onDelete: Cascade)
+
+  @@unique([environmentId, workerId])
+  @@index([environmentId, active])
+  @@index([active, lastHeartbeatAt])
+  @@map("worker_sessions")
+}
