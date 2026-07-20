@@ -1,0 +1,28 @@
+{
+  "name": "stepwise",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:generate": "bun run --filter @stepwise/db generate",
+    "db:migrate": "bun run --filter @stepwise/db migrate",
+    "db:push": "bun run --filter @stepwise/db push",
+    "typecheck": "bun run --filter @stepwise/protocol typecheck && bun run --filter @stepwise/db typecheck && bun run --filter @stepwise/control-api typecheck && bun run --filter @stepwise/sdk typecheck && bun run --filter @stepwise/worker typecheck",
+    "build": "bun run --filter @stepwise/protocol build && bun run --filter @stepwise/db build",
+    "dev:api": "bun run --filter @stepwise/control-api dev",
+    "start:api": "bun run --filter @stepwise/control-api start",
+    "dev:dashboard": "bun run --filter @stepwise/dashboard dev",
+    "start:dashboard": "bun run --filter @stepwise/dashboard start",
+    "smoke": "bun run scripts/smoke.ts",
+    "e2e:hello": "bun run scripts/e2e-hello.ts",
+    "test:endpoints": "bun run scripts/test-all-endpoints.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
