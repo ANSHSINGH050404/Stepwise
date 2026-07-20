@@ -9,6 +9,43 @@ services:
       POSTGRES_DB: stepwise
     volumes:
       - stepwise_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d stepwise"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  control-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "4100:4100"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/stepwise?schema=public
+      SESSION_SECRET: ${SESSION_SECRET:-dev-session-secret-change-me}
+      PORT: "4100"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3200}
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100}
+    ports:
+      - "3200:3200"
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4100}
+      PORT: "3200"
+    depends_on:
+      - control-api
+    restart: unless-stopped
 
 volumes:
   stepwise_pg:
